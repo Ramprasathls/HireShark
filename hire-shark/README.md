@@ -1,16 +1,17 @@
 # HireShark
-AI-assisted resume analysis and job matching. Upload a résumé, let Gemini extract structured data, tune your preferences, and pull live roles from Adzuna to see the best-fit opportunities.
+AI-assisted resume analysis and job matching. Upload a résumé, let Gemini extract structured data, tune your preferences, and pull live roles from Adzuna (with free Remotive/Arbeitnow fallbacks) to see the best-fit opportunities.
 
 ## Try it live
-[Github Page Deployment](https://salt-lab-human-ai.github.io/project-check-point-1-ai01/)
+_Live link: add your Vercel URL here after deploying._
 
 ---
 
 ## Tech Stack
 - **Frontend:** Vite, React 18, TypeScript, Tailwind CSS, shadcn/ui
 - **State/Data:** React Context (resume & preferences), TanStack Query for future data hooks
-- **AI & APIs:** Google Gemini (`@google/generative-ai`) for parsing + ideation, Adzuna Jobs API for live listings
-- **Tooling:** ESLint, Mermaid diagrams, GitHub Actions → GH Pages deploy
+- **AI & APIs:** Google Gemini via `@google/genai` (server-side), Adzuna / Remotive / Arbeitnow job APIs
+- **Hosting:** Vercel (static site + serverless functions)
+- **Tooling:** ESLint, Vitest, Mermaid diagrams, GitHub Actions CI
 
 ---
 
@@ -28,41 +29,54 @@ Supporting resources:
 ---
 
 ## Getting Started
-Detailed install steps live in [`INSTALL.md`](./INSTALL.md). Quick version:
-
 ```sh
-git clone <repo>
 cd hire-shark
 npm install
-cp .env.example .env   # then add VITE_ENCODED_SECRET or local keys
-npm run dev
+cp .env.example .env    # add GEMINI_API_KEY (and optionally Adzuna keys)
+npm run dev             # http://localhost:8080 — the /api routes run locally too
 ```
 
-### Environment Variables (`.env`)
-| Name | Description |
+### Environment variables (server-side only)
+| Name | Required | Description |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | Yes | Google AI Studio key. Used only by `/api/gemini`; never sent to the browser. |
+| `GEMINI_MODEL` | No | Defaults to `gemini-3.5-flash-lite`. |
+| `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | No | Free key from developer.adzuna.com. Without it, search falls back to Remotive and Arbeitnow (no key needed). |
+| `ADZUNA_COUNTRY` | No | Defaults to `us`. |
+| `RATE_LIMIT_PER_10_MIN` | No | Requests per visitor IP per 10 minutes for each API route (default 40). |
+
+> Don't add a `VITE_` prefix to these. Vite inlines `VITE_*` variables into the public bundle.
+
+## Architecture
+```
+Browser (Vite + React)                 Vercel serverless functions
+  Upload / Review / Preferences  ──►  POST /api/gemini   (parseResume · suggestRoles · extractSkills)
+  Matches                         ──►  GET  /api/jobs     (Adzuna → Remotive → Arbeitnow fallback)
+  Skill matching (skip-gram / TF-IDF cosine) runs in the browser
+```
+- Prompts live on the server, so `/api/gemini` only runs HireShark's three tasks. It can't be used as an open Gemini proxy.
+- Job skills for all listings are pulled out in **one** batched Gemini call per search.
+- `npm run dev` serves the same handlers through a small Vite middleware, so the Vercel CLI is optional.
+
+## Deploy (Vercel)
+1. Push to GitHub, then on vercel.com: **Add New → Project → import `HireShark`**.
+2. Set **Root Directory** to `hire-shark`. The framework (Vite) is detected from `vercel.json`.
+3. Add the environment variables above under **Settings → Environment Variables**.
+4. Deploy. Every later push to `main` redeploys automatically; GitHub Actions (`.github/workflows/ci.yml`) runs type checks, tests and a build.
+
+## Scripts
+| Command | What it does |
 | --- | --- |
-| `VITE_ENCODED_SECRET` | Base64 blob produced by `scripts/encrypt_secrets.py`; contains Gemini + Adzuna credentials. |
-| `VITE_GEMINI_API_KEY`, `VITE_ADZUNA_APP_ID`, `VITE_ADZUNA_APP_KEY` | Optional plain-text entries used only for local encryption or manual overrides. |
-
-Restart the dev server after editing `.env`.
-
-### Shared password workflow
-Client-side API keys now live in a single encrypted payload:
-1. Populate `.env` with `VITE_GEMINI_API_KEY`, `VITE_ADZUNA_APP_ID`, and `VITE_ADZUNA_APP_KEY`.
-2. Run `python scripts/encrypt_secrets.py`, enter a shared password when prompted, and copy the printed password + encoded string.
-3. Store the encoded value locally as `VITE_ENCODED_SECRET` (and in the GitHub repo secret `VITE_ENCODED_SECRET`), then remove the plain-text keys from `.env`.
-4. Share the password only with trusted testers. When the site needs credentials, it prompts for that password, decrypts the blob in-memory, and never writes the plaintext anywhere persistent.
-
-Users without the shared password can still paste their own Gemini/Adzuna keys when prompted.
-
-## Deployment
-GitHub Actions (`.github/workflows/deploy-gh-pages.yml`) builds on pushes to `main`, writes `VITE_ENCODED_SECRET` into `hire-shark/.env`, and publishes `dist/` to the `gh-pages` branch. Generate a new payload with `scripts/encrypt_secrets.py` whenever keys rotate and update the GitHub secret `ENCODED_SECRET` before triggering a deploy.
+| `npm run dev` | Dev server with local `/api` routes |
+| `npm run typecheck` | Type-checks the client and the API |
+| `npm test -- --run` | Vitest (client + API handler tests) |
+| `npm run build` | Production build into `dist/` |
 
 ---
 
 ## Safety & Privacy
-- **Resume data stay local:** Uploads live in browser memory (`ResumeContext`). Refreshing clears all resume data; there is no backend persistence in this repo.  
-- **LLM disclosure:** The full parsed résumé is sent to Google Gemini for extraction and job-role ideation. The information is not stored by HireShark, but review Google’s data policies for Gemini.
-- **API keys:** Gemini and Adzuna credentials live inside an AES-GCM encrypted blob (`VITE_ENCODED_SECRET`). They’re only decrypted in-memory after the user enters the shared password or supplies personal keys.  
-- **External calls:** Adzuna requests only include preference data (role, salary, job type); we never transmit résumé content to Adzuna.  
-- **Google Gemini usage:** API calls using Gemini may be blocked if quota limits are exceeded.
+- **Resume data stays in the browser session.** Uploads live in memory (`ResumeContext`); refreshing clears them. Nothing is stored server-side.
+- **LLM disclosure:** the résumé is sent through `/api/gemini` to Google Gemini for extraction and role ideas. HireShark doesn't store it; see Google's Gemini API data policies.
+- **API keys** exist only as server environment variables on Vercel or in your local `.env` (gitignored).
+- **Job APIs** receive only preference data (role, salary, job type), never résumé content.
+- **Abuse limits:** per-IP rate limiting, a 3 MB file cap, and a file-type allowlist on `/api/gemini`.

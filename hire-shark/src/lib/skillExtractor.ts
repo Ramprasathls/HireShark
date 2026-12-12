@@ -1,4 +1,4 @@
-import { hasGeminiApiKeyConfigured, runWithGeminiModel } from "./gemini_parser";
+import { extractSkillsBatch } from "./gemini_parser";
 
 const DEFAULT_SKILL_LIMIT = 10;
 const COMMON_SKILL_CANDIDATES = [
@@ -183,100 +183,57 @@ type ExtractJobSkillsInput = {
 };
 
 /**
- * Extracts a concise set of skills required for a job posting.
- * Uses Gemini (deterministic settings) only; no heuristic fallback parsing.
- * Stable ordering + caching guarded by a hash of the JD content.
+ * Extracts a concise set of skills for each job posting with ONE Gemini call
+ * (server-side batch). Falls back to provided keywords if the AI call fails.
+ * Results are cached per job content.
  */
-export async function extractJobSkills(input: ExtractJobSkillsInput): Promise<string[]> {
-  const {
-    title = "",
-    description = "",
-    keywords = [],
-    limit = DEFAULT_SKILL_LIMIT,
-  } = input;
+export async function extractJobSkillsBatch(inputs: ExtractJobSkillsInput[]): Promise<string[][]> {
+  const prepared = inputs.map(input => {
+    const limit = input.limit ?? DEFAULT_SKILL_LIMIT;
+    const title = input.title ?? "";
+    const description = stripHtml(input.description ?? "").slice(0, 3500);
+    const keywords = (input.keywords ?? []).filter(Boolean);
+    return { title, description, keywords, limit, key: makeCacheKey(title, description, keywords, limit) };
+  });
 
-  const cleanDescription = stripHtml(description).slice(0, 3500);
-  const keywordHints = keywords.filter(Boolean);
-  if (!cleanDescription.trim() && !title.trim() && !keywordHints.length) {
-    return [];
-  }
+  const results: string[][] = prepared.map(p => SKILL_CACHE.get(p.key) ?? []);
+  const pendingIdx = prepared
+    .map((p, i) =>
+      SKILL_CACHE.has(p.key) || (!p.title.trim() && !p.description.trim() && !p.keywords.length) ? -1 : i,
+    )
+    .filter(i => i >= 0);
+  if (!pendingIdx.length) return results;
 
-  const cacheKey = makeCacheKey(title, cleanDescription, keywordHints, limit);
-  if (SKILL_CACHE.has(cacheKey)) {
-    return SKILL_CACHE.get(cacheKey)!;
-  }
-
-  const shouldUseGemini = !GEMINI_DISABLED && hasGeminiApiKeyConfigured();
-  let rawSkills: string[] = [];
-
-  if (shouldUseGemini) {
+  let aiLists: string[][] = [];
+  if (!GEMINI_DISABLED) {
     try {
-      const prompt = buildPrompt({ title, description: cleanDescription, keywords: keywordHints, limit });
-      rawSkills = await runWithGeminiModel(
-        async model => {
-          const result = await model.generateContent(prompt);
-          const response = await result.response;
-          const text = await response.text();
-          return parseSkillArray(text);
-        },
-        {
-          model: "gemini-2.5-flash",
-          generationConfig: {
-            temperature: 0,
-            topK: 1,
-            topP: 0.1,
-          },
-        },
+      aiLists = await extractSkillsBatch(
+        pendingIdx.map(i => ({
+          title: prepared[i].title,
+          description: prepared[i].description,
+          keywords: prepared[i].keywords,
+        })),
+        Math.max(...pendingIdx.map(i => prepared[i].limit)),
       );
     } catch (error) {
-      console.warn("Gemini skill extraction failed, returning keywords only.", error);
-      rawSkills = [];
+      console.warn("Gemini skill extraction failed, using keywords only.", error);
     }
-  } else {
-    console.warn("Gemini disabled or not configured; returning keywords only.");
   }
 
-  // If LLM unavailable or empty, at least return any provided keywords.
-  if (!rawSkills.length && keywordHints.length) {
-    rawSkills = keywordHints;
-  }
-
-  const finalSkills = finalizeSkillList(rawSkills, cleanDescription, limit);
-  SKILL_CACHE.set(cacheKey, finalSkills);
-  return finalSkills;
+  pendingIdx.forEach((jobIdx, n) => {
+    const p = prepared[jobIdx];
+    const fromAi = aiLists[n] ?? [];
+    const finalSkills = finalizeSkillList(fromAi.length ? fromAi : p.keywords, p.description, p.limit);
+    if (fromAi.length) SKILL_CACHE.set(p.key, finalSkills);
+    results[jobIdx] = finalSkills;
+  });
+  return results;
 }
 
-function buildPrompt(args: { title: string; description: string; keywords: string[]; limit: number }): string {
-  const { title, description, keywords, limit } = args;
-  return `
-You extract the most important skills a candidate needs for this job. Infer required skills even if only implied by responsibilities.
-- Focus on technologies, tools, frameworks, domain skills, certifications, and relevant soft skills.
-- Exclude locations, schedules (hours/week), pay/benefits, employment type, headcount, and generic nouns.
-- Return ONLY a JSON array (no commentary) of up to ${limit} unique skill phrases, each 1-4 words, title-cased when appropriate.
-- Prioritize the top ${limit} most critical skills; avoid long tail/overly specific variants.
-
-Job Title: ${title || "(missing)"}
-
-Job Description:
-${description || "(missing)"}
-
-Existing keywords: ${keywords.length ? keywords.join(", ") : "none"}
-`.trim();
-}
-
-function parseSkillArray(payload: string): string[] {
-  const cleaned = payload.replace(/```json/gi, "").replace(/```/g, "").trim();
-  try {
-    const parsed = JSON.parse(cleaned);
-    if (Array.isArray(parsed)) {
-      return parsed
-        .map(item => (typeof item === "string" ? item.trim() : ""))
-        .filter(Boolean);
-    }
-  } catch {
-    // swallow parse errors and fall back
-  }
-  return [];
+/** Single-job convenience wrapper. */
+export async function extractJobSkills(input: ExtractJobSkillsInput): Promise<string[]> {
+  const [skills] = await extractJobSkillsBatch([input]);
+  return skills ?? [];
 }
 
 function stripHtml(value?: string): string {

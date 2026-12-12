@@ -5,7 +5,7 @@ import { ProgressSteps } from "@/components/ProgressSteps";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { User, Briefcase, Edit2, CheckCircle, AlertCircle, XCircle, Mail, Phone, MapPin, GraduationCap, ChevronDown, ChevronUp, MinusCircle, PlusCircle } from "lucide-react";
+import { User, Briefcase, Edit2, CheckCircle, AlertCircle, XCircle, GraduationCap, ChevronDown, ChevronUp, MinusCircle, PlusCircle } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useResume } from "@/store/ResumeContext";
 import { LoadingModal } from "@/components/LoadingModal";

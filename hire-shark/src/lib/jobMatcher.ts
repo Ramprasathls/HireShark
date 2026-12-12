@@ -1,6 +1,6 @@
 import type { ResumeParsed, MatchResult, JobPreferences } from "../types";
-import { fetchAdzunaJobs } from "./adzunaApi";
-import { extractJobSkills } from "./skillExtractor";
+import { fetchJobs } from "./jobsApi";
+import { extractJobSkillsBatch } from "./skillExtractor";
 
 const MATCH_THRESHOLD = 0.5;
 const MAX_SKILL_BADGES = 10;
@@ -17,41 +17,37 @@ type SkillEmbeddingEngine = {
 };
 
 export async function matchJobs(resume: ResumeParsed, preferences: JobPreferences, limit = 10): Promise<MatchResult[]> {
-  const adzunaResults = await fetchAdzunaJobs(preferences);
-  if (!adzunaResults.length) return [];
+  const { source, jobs: listings } = await fetchJobs(preferences);
+  if (!listings.length) return [];
 
-  const jobs = adzunaResults.map(j => ({
+  const jobs = listings.map(j => ({
     id: j.jobId,
     title: j.title,
     company: j.company,
-    description: j.snippet || "",
-    keywords: j.matchedSkills || [],
+    description: j.description || "",
+    keywords: [] as string[],
     location: j.location,
-    applyUrl: j.applyUrl,
+    applyUrl: j.url,
     jobUrl: j.url,
     salary: j.salary,
-    jobType: j.jobType?.replace(/_/g, " "),
+    jobType: j.jobType,
     postedDate: j.postedDate,
+    source: j.source || source,
   }));
 
   const resumeSkills = dedupeSkills(resume.skills ?? []);
   const resumeSkillMap = new Map(resumeSkills.map(skill => [normalizeSkill(skill), skill]));
 
-  const jobSkillLists = await Promise.all(
-    jobs.map(async job => {
-      try {
-        const skills = await extractJobSkills({
-          title: job.title ?? "",
-          description: job.description ?? "",
-          keywords: job.keywords ?? [],
-        });
-        return dedupeSkills(skills);
-      } catch (error) {
-        console.warn("Failed to extract job skills", error);
-        return [];
-      }
-    }),
-  );
+  let jobSkillLists: string[][] = [];
+  try {
+    const batches = await extractJobSkillsBatch(
+      jobs.map(job => ({ title: job.title ?? "", description: job.description ?? "", keywords: job.keywords })),
+    );
+    jobSkillLists = batches.map(list => dedupeSkills(list ?? []));
+  } catch (error) {
+    console.warn("Failed to extract job skills", error);
+    jobSkillLists = jobs.map(() => []);
+  }
 
   const skillCorpus = Array.from(new Set([...resumeSkills, ...jobSkillLists.flat()])).filter(Boolean);
   const embeddingEngine = skillCorpus.length ? await buildSkillEmbeddingEngine(skillCorpus) : null;
@@ -130,13 +126,14 @@ export async function matchJobs(resume: ResumeParsed, preferences: JobPreference
       matchedSkillCount: matchedCount,
       missingSkillCount: missingCount,
       totalJobSkills: totalRequired,
-      snippet: job.description ? job.description.slice(0, 300) : undefined,
+      snippet: job.description ? job.description.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300) : undefined,
       location: job.location,
       salary: job.salary,
       jobType: job.jobType,
       url: job.jobUrl || job.applyUrl,
       applyUrl: job.applyUrl || job.jobUrl,
       postedDate: job.postedDate,
+      source: job.source,
     } as MatchResult;
   });
 

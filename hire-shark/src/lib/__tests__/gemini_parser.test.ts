@@ -1,54 +1,54 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { parseResumeWithGemini, setGeminiApiKey } from "../../lib/gemini_parser";
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { parseResumeWithGemini, callGemini, ApiError } from "../../lib/gemini_parser";
 
-// Create a mock client instance that will be reused
-const mockClient = {
-  getGenerativeModel: vi.fn(),
-};
-
-// Mock the Google Generative AI client
-vi.mock("@google/generative-ai", () => {
-  return {
-    GoogleGenerativeAI: vi.fn(function() { return mockClient; }),
-  };
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  // Set a dummy API key to bypass the key check
-  setGeminiApiKey("test-api-key");
-});
-
-function mockModelWithText(text: string) {
-  const generateContent = vi.fn().mockResolvedValue({
-    response: { text: vi.fn().mockResolvedValue(text) },
+function stubFetch(status: number, body: unknown) {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
   });
-
-  const mockModel = { generateContent };
-  mockClient.getGenerativeModel.mockReturnValue(mockModel);
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
 }
 
-describe("Gemini JSON Cleaning", () => {
-  it("strips code-fences and parses object when model returns fenced json", async () => {
-    mockModelWithText("```json {\n  \"skills\": [\"TS\", \"React\"]\n} ```");
-
+describe("gemini_parser (server gateway client)", () => {
+  it("sends PDFs as base64 to /api/gemini and normalizes the result", async () => {
+    const fetchMock = stubFetch(200, { result: { skills: ["TS", "React"], name: "Ada" } });
     const file = new File(["dummy"], "resume.pdf", { type: "application/pdf" });
+
     const result = await parseResumeWithGemini(file);
 
+    expect(fetchMock).toHaveBeenCalledWith("/api/gemini", expect.objectContaining({ method: "POST" }));
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sent.task).toBe("parseResume");
+    expect(sent.input.file.mimeType).toBe("application/pdf");
+    expect(sent.input.file.data).toBeTruthy();
     expect(result.skills).toEqual(["TS", "React"]);
     expect(result.fileName).toBe("resume.pdf");
     expect(result.rawText).toBe("");
   });
 
-  it("parses correctly when model returns plain JSON string", async () => {
-    mockModelWithText('{"skills":["Go","K8s"]}');
+  it("sends plain text files as text and defaults missing skills to []", async () => {
+    const fetchMock = stubFetch(200, { result: { name: "Ada" } });
+    const file = new File(["Python, SQL"], "cv.txt", { type: "text/plain" });
 
-    const file = new File(["dummy"], "cv.pdf", { type: "application/pdf" });
     const result = await parseResumeWithGemini(file);
 
-    expect(result.skills).toEqual(["Go", "K8s"]);
-    expect(result.fileName).toBe("cv.pdf");
-    expect(result.rawText).toBe("");
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sent.input.text).toBe("Python, SQL");
+    expect(result.skills).toEqual([]);
+  });
+
+  it("surfaces server errors as ApiError with status", async () => {
+    stubFetch(429, { error: "Too many requests. Please wait a few minutes." });
+    await expect(callGemini("suggestRoles", {})).rejects.toMatchObject({
+      status: 429,
+      message: "Too many requests. Please wait a few minutes.",
+    });
+    await expect(callGemini("suggestRoles", {})).rejects.toBeInstanceOf(ApiError);
   });
 });

@@ -144,25 +144,14 @@ describe("ResumeContext: Upload → Parse (Resume)", () => {
   });
 });
 
-describe("ResumeContext: Generate Roles & Locations", () => {
+describe("ResumeContext: Generate Roles", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("updates generatedJobRoles and generatedLocations; handles code-fenced JSON", async () => {
+  it("updates generatedJobRoles from the server-side role suggestion", async () => {
     const get = renderWithProvider();
-
-    // Mock Gemini model two sequential calls: roles then locations
-    const generateContent = vi
-      .fn()
-      .mockResolvedValueOnce({
-        response: { text: vi.fn().mockResolvedValue("```json [\"Role A\", \"Role B\"] ```") },
-      })
-      .mockResolvedValueOnce({
-        response: { text: vi.fn().mockResolvedValue("```json [\"City X\", \"City Y\"] ```") },
-      });
-
-    vi.spyOn(gemini, "runWithGeminiModel").mockImplementation(async executor => executor({ generateContent } as any));
+    const spy = vi.spyOn(gemini, "suggestJobRoles").mockResolvedValue(["Role A", "Role B"]);
 
     const editedResume: ResumeData = {
       id: "1",
@@ -187,9 +176,8 @@ describe("ResumeContext: Generate Roles & Locations", () => {
       await get().generateJobRolesFromEditedResume(editedResume);
     });
 
-    const state = get();
-    expect(state.generatedJobRoles).toEqual(["Role A", "Role B"]);
-    expect(state.generatedLocations).toEqual(["City X", "City Y"]);
+    expect(spy).toHaveBeenCalledWith(editedResume.parsed);
+    expect(get().generatedJobRoles).toEqual(["Role A", "Role B"]);
   });
 });
 

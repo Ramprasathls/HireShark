@@ -9,3 +9,7 @@
 */dist
 # environment Files
 hire-shark/.env
+hire-shark/.env.local
+hire-shark/.env.*.local
+.vercel
+hire-shark/.vercel

@@ -15,9 +15,22 @@ const Upload = () => {
   const [isLoading, setIsLoading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const MAX_BYTES = 3 * 1024 * 1024;
+  const isSupported = (file: File) => {
+    if (!/\.(pdf|docx|txt)$/i.test(file.name)) {
+      toast.error("Unsupported file type. Please upload a PDF, DOCX, or TXT resume.");
+      return false;
+    }
+    if (file.size > MAX_BYTES) {
+      toast.error("File is too large. Please upload a resume under 3 MB.");
+      return false;
+    }
+    return true;
+  };
+
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) {
+    if (file && isSupported(file)) {
       setIsUploading(true);
       uploadFile(file);
       toast.success("Resume uploaded successfully!", {
@@ -38,7 +51,7 @@ const Upload = () => {
         await parseResume();
         navigate("/review");
       } catch (error) {
-        toast.error("Failed to parse resume.");
+        toast.error(error instanceof Error && error.message ? `Failed to parse resume: ${error.message}` : "Failed to parse resume.");
       } finally {
         setIsLoading(false);
       }
@@ -56,7 +69,7 @@ const Upload = () => {
     event.preventDefault();
     event.stopPropagation();
     const file = event.dataTransfer.files?.[0];
-    if (file) {
+    if (file && isSupported(file)) {
       setIsUploading(true);
       uploadFile(file);
       toast.success("Resume uploaded successfully!", {
@@ -107,7 +120,7 @@ const Upload = () => {
                   </p>
                 </div>
 
-                <input type="file" ref={fileInputRef} onChange={handleFileChange} style={{ display: 'none' }} accept=".pdf,.doc,.docx" />
+                <input type="file" ref={fileInputRef} onChange={handleFileChange} style={{ display: 'none' }} accept=".pdf,.docx,.txt" />
                 <Button
                   onClick={handleButtonClick}
                   disabled={isUploading}
@@ -129,7 +142,7 @@ const Upload = () => {
             </div>
 
             <p className="text-xs text-muted-foreground text-center mt-4">
-              Supported formats: PDF, DOCX, DOC (Max 10MB)
+              Supported formats: PDF, DOCX, TXT (Max 3MB)
             </p>
 
             <Button

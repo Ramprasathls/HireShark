@@ -57,6 +57,7 @@ export type MatchResult = {
   url?: string;
   applyUrl?: string;
   postedDate?: string;
+  source?: string;
 };
 
 export type JobPosting = {

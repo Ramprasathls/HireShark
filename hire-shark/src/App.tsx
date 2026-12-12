@@ -23,7 +23,7 @@ const App = () => (
           <ResumeProvider>
             <Toaster />
             <Sonner />
-            <BrowserRouter basename={import.meta.env.MODE === "production" ? "/project-check-point-1-ai01/" : "/"}>
+            <BrowserRouter>
               <Routes>
                 <Route path="/" element={<Landing />} />
                 <Route path="/upload" element={<Upload />} />
