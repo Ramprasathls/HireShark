@@ -2,7 +2,7 @@
 AI-assisted resume analysis and job matching. Upload a résumé, let Gemini extract structured data, tune your preferences, and pull live roles from Adzuna (with free Remotive/Arbeitnow fallbacks) to see the best-fit opportunities.
 
 ## Try it live
-_Live link: add your Vercel URL here after deploying._
+**Live demo: [hireshark.vercel.app](https://hireshark.vercel.app)**
 
 ---
 
