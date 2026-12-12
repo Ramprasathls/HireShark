@@ -6,7 +6,7 @@
 HireShark is an intelligent, AI-powered platform designed to revolutionize the recruitment process by providing a precise, data-driven approach to shortlisting candidates. By analyzing resumes and job descriptions, the app generates a compatibility score, helping job seekers quickly identify the most suitable jobs while assisting recruiters in evaluating applicants more effectively and ensuring objective and fair assessment of all candidates.
 
 ## Try it live
-_Live demo: add your Vercel URL here after deploying._ The original class deployment on GitHub Pages is retired.
+**Live demo: [hireshark.vercel.app](https://hireshark.vercel.app)**. Upload a resume, set your preferences, and see AI-ranked job matches. (The original class deployment on GitHub Pages is retired.)
 
 ## Table of contents
 - [🔍 Problem Statement](#problem-statement)
